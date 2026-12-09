@@ -1,0 +1,11 @@
+// Linear bias per output neuron, Q8.8, 32-bit two's complement
+fffffff5
+00000023
+00000009
+fffffff9
+00000014
+0000002e
+00000019
+00000020
+ffffffb0
+ffffffeb

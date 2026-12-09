@@ -1,0 +1,9 @@
+`verilator_config
+lint_off -rule UNUSEDPARAM
+
+// fpga_top_tb runs a whole batch of images: keep its waveform to the UART,
+// fpga_top and sys_top signals (the SNN internals would make it ~2 GB)
+tracing_off -scope "fpga_top_tb.dut.sys.snn.*"
+tracing_off -scope "fpga_top_tb.dut.sys.pix_mem.*"
+tracing_off -scope "cosim_tb.dut.sys.snn.*"
+tracing_off -scope "cosim_tb.dut.sys.pix_mem.*"

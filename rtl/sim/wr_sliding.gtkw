@@ -1,0 +1,91 @@
+[*]
+[*] GTKWave Analyzer v3.4.0 (w)1999-2022 BSI
+[*] Sat Oct 24 04:44:07 2026
+[*]
+[dumpfile] "/Users/kanwarpannu/Desktop/PROJECTS/Spiking-CNN-Accelerator/rtl/sim/sliding_window.vcd"
+[dumpfile_mtime] "Sat Oct 24 04:42:40 2026"
+[dumpfile_size] 8431
+[savefile] "/Users/kanwarpannu/Desktop/PROJECTS/Spiking-CNN-Accelerator/rtl/sim/wr_sliding.gtkw"
+[timestart] 93
+[size] 1333 600
+[pos] -1 -1
+*-2.421464 104 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+[markername] AA
+[markername] BB
+[markername] CC
+[markername] DD
+[markername] EE
+[markername] FF
+[markername] GG
+[markername] HH
+[markername] II
+[markername] JJ
+[markername] KK
+[markername] LL
+[markername] MM
+[markername] NN
+[markername] OO
+[markername] PP
+[markername] QQ
+[markername] RR
+[markername] SS
+[markername] TT
+[markername] UU
+[markername] VV
+[markername] WW
+[markername] XX
+[markername] YY
+[markername] ZZ
+[treeopen] sliding_window_tb.
+[treeopen] sliding_window_tb.window1.
+[sst_width] 255
+[signals_width] 152
+[sst_expanded] 1
+[sst_vpaned_height] 159
+@28
+sliding_window_tb.clk
+sliding_window_tb.reset
+sliding_window_tb.spk_valid
+sliding_window_tb.spk_in
+sliding_window_tb.window_valid
+@22
+sliding_window_tb.window1.row_ptr[3:0]
+sliding_window_tb.window1.col_ptr[3:0]
+@c00022
+sliding_window_tb.window1.spk_mem[0][9:0]
+@28
+(0)sliding_window_tb.window1.spk_mem[0][9:0]
+(1)sliding_window_tb.window1.spk_mem[0][9:0]
+(2)sliding_window_tb.window1.spk_mem[0][9:0]
+(3)sliding_window_tb.window1.spk_mem[0][9:0]
+(4)sliding_window_tb.window1.spk_mem[0][9:0]
+(5)sliding_window_tb.window1.spk_mem[0][9:0]
+(6)sliding_window_tb.window1.spk_mem[0][9:0]
+(7)sliding_window_tb.window1.spk_mem[0][9:0]
+(8)sliding_window_tb.window1.spk_mem[0][9:0]
+(9)sliding_window_tb.window1.spk_mem[0][9:0]
+@1401200
+-group_end
+@c00022
+sliding_window_tb.window1.spk_mem[1][9:0]
+@28
+(0)sliding_window_tb.window1.spk_mem[1][9:0]
+(1)sliding_window_tb.window1.spk_mem[1][9:0]
+(2)sliding_window_tb.window1.spk_mem[1][9:0]
+(3)sliding_window_tb.window1.spk_mem[1][9:0]
+(4)sliding_window_tb.window1.spk_mem[1][9:0]
+(5)sliding_window_tb.window1.spk_mem[1][9:0]
+(6)sliding_window_tb.window1.spk_mem[1][9:0]
+(7)sliding_window_tb.window1.spk_mem[1][9:0]
+(8)sliding_window_tb.window1.spk_mem[1][9:0]
+(9)sliding_window_tb.window1.spk_mem[1][9:0]
+@1401200
+-group_end
+@22
+sliding_window_tb.window1.spk_mem[2][9:0]
+sliding_window_tb.window1.spk_mem[3][9:0]
+sliding_window_tb.window1.spk_mem[4][9:0]
+@23
+sliding_window_tb.window1.window_idx[9:0]
+[pattern_trace] 1
+[pattern_trace] 0

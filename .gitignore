@@ -1,0 +1,11 @@
+# Generated simulation builds and waveforms
+rtl/obj_dir/
+rtl/obj_cosim/
+rtl/sim/cosim_port.txt
+*.vcd
+*.fst
+
+# Python and macOS generated files
+__pycache__/
+*.py[cod]
+.DS_Store

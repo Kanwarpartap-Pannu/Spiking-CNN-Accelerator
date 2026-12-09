@@ -1,0 +1,11 @@
+// golden spike count per output neuron, hex
+00
+00
+00
+00
+17
+14
+00
+00
+00
+32

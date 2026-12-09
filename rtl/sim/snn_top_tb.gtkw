@@ -1,0 +1,81 @@
+[*] GTKWave save file for snn_top_tb: one forward pass of NUM_STEPS time steps
+[*] open with:  make wave
+[treeopen] snn_top_tb.
+[treeopen] snn_top_tb.top_1.
+[sst_width] 255
+[signals_width] 360
+[sst_expanded] 1
+@200
+-Control / stimulus
+@28
+snn_top_tb.clk
+snn_top_tb.reset
+snn_top_tb.first_step
+snn_top_tb.pixel_valid
+@22
+snn_top_tb.pixel_in[7:0]
+@24
+snn_top_tb.step_in[7:0]
+snn_top_tb.pix_idx[9:0]
+@200
+-Sliding window (pointers wrap every time step)
+@24
+snn_top_tb.top_1.window_1.row_ptr[4:0]
+snn_top_tb.top_1.window_1.col_ptr[4:0]
+@28
+snn_top_tb.top_1.window_1.last_pixel
+snn_top_tb.top_1.window_valid
+@24
+snn_top_tb.top_1.window_idx[9:0]
+snn_top_tb.exp_win_idx[9:0]
+@200
+-Conv leaky neurons
+@28
+snn_top_tb.top_1.result_one_valid_lky_one
+@24
+snn_top_tb.top_1.ptr_one_lky_one[9:0]
+@28
+snn_top_tb.top_1.first_lky_one
+@22
+snn_top_tb.top_1.rd_data_one[31:0]
+snn_top_tb.top_1.lky_1.volt_in[31:0]
+@28
+snn_top_tb.top_1.spk_lky[2:0]
+@200
+-Linear layer / end of time step
+@28
+snn_top_tb.top_1.valid_lin
+@24
+snn_top_tb.top_1.ptr_lin[9:0]
+@28
+snn_top_tb.top_1.lin_last
+snn_top_tb.top_1.ts_done
+snn_top_tb.top_1.first_ts
+@424
+snn_top_tb.top_1.sum_o_lin[0][31:0]
+snn_top_tb.top_1.sum_o_lin[1][31:0]
+@200
+-Output neurons (saved once per time step)
+@424
+snn_top_tb.top_1.volt_out_lky_f[0][31:0]
+snn_top_tb.top_1.volt_lky_f_mem[0][31:0]
+@28
+snn_top_tb.top_1.spk_lky_f[9:0]
+snn_top_tb.spk_out_valid_f
+snn_top_tb.spk_out_lky_f[9:0]
+@200
+-Spike counts (testbench)
+@24
+snn_top_tb.step_out[7:0]
+snn_top_tb.spk_count[0][7:0]
+snn_top_tb.spk_count[1][7:0]
+snn_top_tb.spk_count[2][7:0]
+snn_top_tb.spk_count[3][7:0]
+snn_top_tb.spk_count[4][7:0]
+snn_top_tb.spk_count[5][7:0]
+snn_top_tb.spk_count[6][7:0]
+snn_top_tb.spk_count[7][7:0]
+snn_top_tb.spk_count[8][7:0]
+snn_top_tb.spk_count[9][7:0]
+[pattern_trace] 1
+[pattern_trace] 0

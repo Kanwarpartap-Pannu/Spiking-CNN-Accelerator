@@ -1,0 +1,54 @@
+[*] GTKWave save file for fpga_top_tb: MNIST images over UART, one by one
+[*] create the dump with:  make uart WAVE=1     open with:  make wave TOP=fpga_top_tb
+[*] sys.state: 0 = IDLE, 1 = RUN, 2 = DRAIN
+[treeopen] fpga_top_tb.
+[treeopen] fpga_top_tb.dut.
+[sst_width] 255
+[signals_width] 340
+[sst_expanded] 1
+@200
+-Board pins
+@28
+fpga_top_tb.clk
+fpga_top_tb.rst_n
+fpga_top_tb.uart_rx
+fpga_top_tb.uart_tx
+fpga_top_tb.led_busy
+@24
+fpga_top_tb.led_pred[3:0]
+fpga_top_tb.img_num[7:0]
+@200
+-UART receive / image load
+@28
+fpga_top_tb.dut.rx_valid
+@22
+fpga_top_tb.dut.rx_data[7:0]
+@28
+fpga_top_tb.dut.send_valid
+@24
+fpga_top_tb.dut.rx_cnt[9:0]
+@28
+fpga_top_tb.dut.start
+@200
+-Forward pass (sys_top)
+@24
+fpga_top_tb.dut.sys.state[1:0]
+fpga_top_tb.dut.sys.step_cnt[7:0]
+fpga_top_tb.dut.sys.out_cnt[7:0]
+@28
+fpga_top_tb.dut.sys.first_step
+fpga_top_tb.dut.sys.spk_out_valid_f
+fpga_top_tb.dut.sys.spk_out_lky_f[9:0]
+fpga_top_tb.dut.done
+@24
+fpga_top_tb.dut.prediction[3:0]
+@200
+-UART reply (prediction + 10 spike counts)
+@28
+fpga_top_tb.dut.sending
+@24
+fpga_top_tb.dut.resp_idx[3:0]
+@28
+fpga_top_tb.dut.tx_ready
+[pattern_trace] 1
+[pattern_trace] 0

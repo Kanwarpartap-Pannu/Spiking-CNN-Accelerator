@@ -1,0 +1,71 @@
+[*] GTKWave save file for sys_top_tb: two forward passes through sys_top
+[*] open with:  make wave TOP=sys_top_tb   (state: 0 = IDLE, 1 = RUN, 2 = DRAIN)
+[treeopen] sys_top_tb.
+[treeopen] sys_top_tb.sys.
+[sst_width] 255
+[signals_width] 360
+[sst_expanded] 1
+@200
+-Host interface
+@28
+sys_top_tb.clk
+sys_top_tb.rst
+sys_top_tb.send_valid
+@22
+sys_top_tb.pixel_in[7:0]
+@28
+sys_top_tb.start
+@24
+sys_top_tb.num_steps[7:0]
+@28
+sys_top_tb.busy
+sys_top_tb.done
+@24
+sys_top_tb.prediction[3:0]
+@200
+-sys_top control
+@24
+sys_top_tb.sys.state[1:0]
+sys_top_tb.sys.load_addr[9:0]
+sys_top_tb.sys.step_cnt[7:0]
+sys_top_tb.sys.pix_cnt[9:0]
+sys_top_tb.sys.out_cnt[7:0]
+@200
+-Into snn_top
+@28
+sys_top_tb.sys.snn_pixel_valid
+sys_top_tb.sys.first_step
+@22
+sys_top_tb.sys.pixel_out[7:0]
+@200
+-Inside snn_top
+@24
+sys_top_tb.sys.snn.window_idx[9:0]
+@28
+sys_top_tb.sys.snn.first_lky_one
+@22
+sys_top_tb.sys.snn.rd_data_one[31:0]
+sys_top_tb.sys.snn.lky_1.volt_in[31:0]
+@28
+sys_top_tb.sys.snn.ts_done
+sys_top_tb.sys.snn.first_ts
+@424
+sys_top_tb.sys.snn.volt_lky_f_mem[0][31:0]
+@200
+-Out of snn_top / spike counts
+@28
+sys_top_tb.sys.spk_out_valid_f
+sys_top_tb.sys.spk_out_lky_f[9:0]
+@24
+sys_top_tb.spk_count[0][7:0]
+sys_top_tb.spk_count[1][7:0]
+sys_top_tb.spk_count[2][7:0]
+sys_top_tb.spk_count[3][7:0]
+sys_top_tb.spk_count[4][7:0]
+sys_top_tb.spk_count[5][7:0]
+sys_top_tb.spk_count[6][7:0]
+sys_top_tb.spk_count[7][7:0]
+sys_top_tb.spk_count[8][7:0]
+sys_top_tb.spk_count[9][7:0]
+[pattern_trace] 1
+[pattern_trace] 0

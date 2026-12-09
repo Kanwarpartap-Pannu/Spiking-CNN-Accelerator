@@ -1,0 +1,28 @@
+// conv channel 1: 25 weights (index kh*5+kw, top-left first), then bias at index 25
+// Q8.8, 32-bit two's complement
+ffffffd8
+fffffffd
+ffffffa6
+ffffffb1
+ffffffc2
+ffffffda
+0000001a
+ffffffcc
+ffffffbf
+ffffffb1
+ffffffd5
+ffffffe0
+0000001a
+ffffffec
+ffffffef
+0000000c
+ffffffdb
+fffffff0
+ffffffab
+ffffffcb
+ffffffe2
+00000005
+fffffff5
+ffffffcc
+00000017
+0000000f

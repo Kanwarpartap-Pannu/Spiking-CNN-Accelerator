@@ -1,0 +1,2 @@
+// number of images in the UART batch
+0a

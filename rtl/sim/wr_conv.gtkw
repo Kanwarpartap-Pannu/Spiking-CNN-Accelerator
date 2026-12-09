@@ -1,0 +1,30 @@
+[*]
+[*] GTKWave Analyzer v3.4.0 (w)1999-2022 BSI
+[*] Thu Oct 22 23:25:53 2026
+[*]
+[dumpfile] "/Users/kanwarpannu/Desktop/PROJECTS/Spiking-CNN-Accelerator/rtl/sim/conv.vcd"
+[dumpfile_mtime] "Thu Oct 22 23:23:38 2026"
+[dumpfile_size] 6597
+[savefile] "/Users/kanwarpannu/Desktop/PROJECTS/Spiking-CNN-Accelerator/rtl/sim/wr_conv.gtkw"
+[timestart] 0
+[size] 1333 600
+[pos] -1 -1
+*-2.393719 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+[treeopen] conv_tb.
+[treeopen] conv_tb.conv1.
+[sst_width] 255
+[signals_width] 161
+[sst_expanded] 1
+[sst_vpaned_height] 159
+@22
+conv_tb.data_i[24:0]
+@28
+conv_tb.clk
+conv_tb.result_o
+@22
+conv_tb.data_i[24:0]
+conv_tb.conv1.result[31:0]
+@23
+conv_tb.conv1.res_one[0][31:0]
+[pattern_trace] 1
+[pattern_trace] 0
