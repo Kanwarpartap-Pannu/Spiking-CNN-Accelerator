@@ -1,0 +1,28 @@
+# Read and elaborate fpga_top for the DE10-Lite (Intel MAX 10, 50 MHz clock).
+# Shared by the synthesis scripts in this folder (`script syn/read_design.ys`).
+# Run everything from rtl/: the $readmemh paths are relative to where yosys runs.
+
+# ---- read: parse only (-defer), elaborate later in hierarchy --------------------
+# Without -defer, each module is elaborated right away with its DEFAULT
+# parameters, which runs $readmemh on default paths that don't exist
+# (conv.sv: "Can not open file `weights.txt'").
+read_verilog -defer -sv design/conv.sv
+read_verilog -defer -sv design/sliding_window.sv
+read_verilog -defer -sv design/spk_encoder.sv
+read_verilog -defer -sv design/pixel_mem.sv
+read_verilog -defer -sv design/lky_neuron.sv
+read_verilog -defer -sv design/neuron_mem.sv
+read_verilog -defer -sv design/weight_mem.sv
+read_verilog -defer -sv design/accumulator.sv
+read_verilog -defer -sv -I utils/export design/snn_top.sv   # includes fixed_point.svh
+read_verilog -defer -sv design/sys_top.sv
+read_verilog -defer -sv design/uart_rx.sv
+read_verilog -defer -sv design/uart_tx.sv
+read_verilog -defer -sv design/fpga_top.sv
+
+# ---- elaborate: pick the top, apply parameters, check every submodule exists ----
+# DE10-Lite has a 50 MHz clock (fpga_top's default CLK_FREQ is 100 MHz).
+# Set it with chparam BEFORE hierarchy: `hierarchy -chparam` together with
+# -defer trips an internal assertion in Yosys 0.67.
+chparam -set CLK_FREQ 50000000 fpga_top
+hierarchy -check -top fpga_top

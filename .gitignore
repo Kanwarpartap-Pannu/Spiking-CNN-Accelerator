@@ -2,6 +2,9 @@
 rtl/obj_dir/
 rtl/obj_cosim/
 rtl/sim/cosim_port.txt
+
+# Synthesis logs (regenerate with the scripts in rtl/syn/)
+rtl/syn/*.log
 *.vcd
 *.fst
 

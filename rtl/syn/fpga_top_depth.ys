@@ -1,0 +1,22 @@
+# Longest register-to-register logic path in fpga_top, in 4-input LUT levels.
+#
+# Run from rtl/:
+#     yosys -s syn/fpga_top_depth.ys -l syn/fpga_top_depth.log
+#     grep -A60 "Longest topological path" syn/fpga_top_depth.log
+#
+# This is logic depth, not timing: no wire delays, no M9K clock-to-out.
+#
+# ltp can't see through the final MAX 10 netlist: dffeas is a library cell to
+# Yosys, not a flip-flop, so ltp walks through registers and reports loops.
+# Instead stop synth_intel just BEFORE flip-flop mapping (map_ffs), map the
+# logic to 4-input LUTs with abc, and run ltp while the flip-flops are still
+# Yosys's own $_DFF_ types (which -noff treats as path endpoints).
+
+script syn/read_design.ys
+
+synth_intel -family max10 -top fpga_top -run :map_bram
+memory_bram -rules +/intel/common/brams_m9k.txt
+synth_intel -family max10 -top fpga_top -run map_ffram:map_ffs
+abc -lut 4
+opt_clean
+ltp -noff

@@ -1,3 +1,8 @@
+// Number format (DWIDTH datapath bits, WWIDTH stored weight bits, FRAC fractional
+// bits), written by model/export_rtl.py together with the weight files, so the
+// RTL always matches them.
+`include "fixed_point.svh"
+
 module snn_top #(
 	parameter int DIMENSIONS = 28, 
 	// weight files written by model/export_rtl.py
@@ -7,7 +12,9 @@ module snn_top #(
 	parameter LIN_DIR  = "utils/export/",             // lin_w0.txt .. lin_w9.txt, lin_b.txt
 	parameter int NUM_STEPS = 50, 
 	parameter int AWIDTH = 32, 
-	parameter int DWIDTH = 32 
+	parameter int DWIDTH = `SNN_DWIDTH,   // datapath bits: every sum and membrane voltage
+	parameter int WWIDTH = `SNN_WWIDTH,   // stored weight and bias bits (sign-extended to DWIDTH)
+	parameter int FRAC   = `SNN_FRAC      // fractional bits of both: threshold 1.0 = 2^FRAC
 	)(
 	input logic clk, 
 	input logic reset, 
@@ -25,6 +32,8 @@ module snn_top #(
 localparam int NUM_WINDOWS = (DIMENSIONS-4)*(DIMENSIONS-4);
 localparam int LAST_WINDOW = NUM_WINDOWS-1;
 localparam int STRIDE = DIMENSIONS - 4; 
+// address width of neuron_mem / weight_mem (one entry per window): 10 bits for 28x28
+localparam int MEM_AW = $clog2(NUM_WINDOWS);
 
 
 // STAGE ONE: CONV 
@@ -68,6 +77,8 @@ logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_one_conv;
 logic first_one_conv; // first-step flag, travels with each window
 conv #(
 	.DIMENSIONS(DIMENSIONS), 
+	.DWIDTH(DWIDTH), 
+	.WWIDTH(WWIDTH), 
 	.FILE_PATH(FILTER_0)
 	) conv_1 (
 		.data_i(window_o), 
@@ -86,6 +97,8 @@ logic result_two_valid_conv;
 logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_two_conv; 
 conv #(
 	.DIMENSIONS(DIMENSIONS), 
+	.DWIDTH(DWIDTH), 
+	.WWIDTH(WWIDTH), 
 	.FILE_PATH(FILTER_1)
 	) conv_2 (
 		.data_i(window_o), 
@@ -104,6 +117,8 @@ logic result_three_valid_conv;
 logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_three_conv; 
 conv #(
 	.DIMENSIONS(DIMENSIONS), 
+	.DWIDTH(DWIDTH), 
+	.WWIDTH(WWIDTH), 
 	.FILE_PATH(FILTER_2)
 	) conv_3 (
 		.data_i(window_o), 
@@ -151,6 +166,8 @@ end
 logic spk_lky_one; 
 logic [DWIDTH-1:0] volt_out_lky_one; 
 lky_neuron # (
+	.DWIDTH(DWIDTH), 
+	.THRESH(1 << FRAC)
 	) lky_1 (
 	.curr_in(result_lky[0]),
 	.volt_in(first_lky_one ? '0 : rd_data_one), // step 1: ignore what is in memory
@@ -164,6 +181,8 @@ lky_neuron # (
 logic spk_lky_two; 
 logic [DWIDTH-1:0] volt_out_lky_two; 
 lky_neuron # (
+	.DWIDTH(DWIDTH), 
+	.THRESH(1 << FRAC)
 	) lky_2 (
 	.curr_in(result_lky[1]),
 	.volt_in(first_lky_one ? '0 : rd_data_two), 
@@ -177,6 +196,8 @@ lky_neuron # (
 logic spk_lky_three; 
 logic [DWIDTH-1:0] volt_out_lky_three; 
 lky_neuron # (
+	.DWIDTH(DWIDTH), 
+	.THRESH(1 << FRAC)
 	) lky_3 (
 	.curr_in(result_lky[2]),
 	.volt_in(first_lky_one ? '0 : rd_data_three), 
@@ -187,11 +208,12 @@ lky_neuron # (
 //MEMORY setup - holds voltages for conv leaky neurons and the linear weights 
 //IN: clk, reset addr, wr_en, read_en, block_in
 //OUT: block_o, block_valid 
-logic [AWIDTH-1:0] rd_addr; 
+// sized to the memory's address port: .* connections must match its width exactly
+logic [MEM_AW-1:0] rd_addr; 
 // read ahead; after the last window wrap to 0 so window 0 of the next time step is ready
-assign rd_addr = (!reset || ptr_one_lky_one == LAST_WINDOW) ? 0 : ptr_one_lky_one + 1;
-logic [AWIDTH-1:0] wr_addr; 
-assign wr_addr = ptr_one_lky_one ; 
+assign rd_addr = (!reset || ptr_one_lky_one == LAST_WINDOW) ? '0 : MEM_AW'(ptr_one_lky_one + 1'b1);
+logic [MEM_AW-1:0] wr_addr; 
+assign wr_addr = MEM_AW'(ptr_one_lky_one); 
 logic wr_en; 
 assign wr_en = result_one_valid_lky_one; 
 logic rd_en; 
@@ -202,6 +224,7 @@ assign wr_data_one = volt_out_lky_one;
 logic [(DWIDTH)-1:0] rd_data_one; 
 neuron_mem # (
 	.BLOCK_SIZE(6), 
+	.DWIDTH(DWIDTH), 
 	.NEURON_COUNT(NUM_WINDOWS), 
 	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
 	) mem_1 (
@@ -215,6 +238,7 @@ assign wr_data_two = volt_out_lky_two;
 logic [(DWIDTH)-1:0] rd_data_two; 
 neuron_mem # (
 	.BLOCK_SIZE(6), 
+	.DWIDTH(DWIDTH), 
 	.NEURON_COUNT(NUM_WINDOWS), 
 	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
 	) mem_2 (
@@ -228,6 +252,7 @@ assign wr_data_three = volt_out_lky_three;
 logic [(DWIDTH)-1:0] rd_data_three; 
 neuron_mem # (
 	.BLOCK_SIZE(6), 
+	.DWIDTH(DWIDTH), 
 	.NEURON_COUNT(NUM_WINDOWS), 
 	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
 	) mem_3 (
@@ -272,8 +297,8 @@ localparam int NUM_UNITS = 10;
 logic [2:0] spk_data_in;
 assign spk_data_in = spk_lin;
 
-logic [AWIDTH-1:0] rd_addr_w;
-assign rd_addr_w = (!reset || ptr_lin == LAST_WINDOW) ? 0 : ptr_lin + 1;
+logic [MEM_AW-1:0] rd_addr_w;
+assign rd_addr_w = (!reset || ptr_lin == LAST_WINDOW) ? '0 : MEM_AW'(ptr_lin + 1'b1);
 
 // end of time step: the last window is in the lin register this cycle,
 // so one cycle later (ts_done) every accumulator holds the full sum
@@ -296,8 +321,9 @@ logic rd_en_w;
 assign rd_en_w = (!reset) ? 1'b1 : valid_lin;
 
 // Per-instance signals
-// one weight_mem word per window position: {channel 2, channel 1, channel 0} weights
-logic [(3*DWIDTH)-1:0] rd_data_w [NUM_UNITS];
+// one weight_mem word per window position: {channel 2, channel 1, channel 0} weights,
+// WWIDTH bits each, sign-extended to DWIDTH below
+logic [(3*WWIDTH)-1:0] rd_data_w [NUM_UNITS];
 logic [DWIDTH-1:0] weight_one [NUM_UNITS];
 logic [DWIDTH-1:0] weight_two [NUM_UNITS];
 logic [DWIDTH-1:0] weight_three [NUM_UNITS];
@@ -306,10 +332,14 @@ logic [NUM_UNITS-1:0] spk_lky_f ;
 logic [DWIDTH-1:0] volt_out_lky_f [NUM_UNITS] ;
 logic [DWIDTH-1:0] volt_lky_f_mem [NUM_UNITS] ; // saved output voltages, one per time step
 
-// Linear layer bias, one per output neuron
-logic [DWIDTH-1:0] lin_bias [0:NUM_UNITS-1];
+// Linear layer bias, one per output neuron: stored WWIDTH bits, sign-extended
+logic [WWIDTH-1:0] lin_bias_w [0:NUM_UNITS-1];
 initial begin
-	$readmemh({LIN_DIR, "lin_b.txt"}, lin_bias);
+	$readmemh({LIN_DIR, "lin_b.txt"}, lin_bias_w);
+end
+logic [DWIDTH-1:0] lin_bias [NUM_UNITS];
+for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_bias
+	assign lin_bias[i] = DWIDTH'($signed(lin_bias_w[i]));
 end
 
 // Generate 10 memory-accumulator pairs
@@ -317,7 +347,7 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
 
     weight_mem #(
         .BLOCK_SIZE(6),
-        .DWIDTH(3*DWIDTH),
+        .DWIDTH(3*WWIDTH),
         .NEURON_COUNT(NUM_WINDOWS),
         .FILE_PATH({LIN_DIR, "lin_w", 8'(8'd48 + i), ".txt"})  // lin_w<i>.txt
     ) mem_weights (
@@ -327,7 +357,9 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
         .*
     );
 
-    accumulator accum1 (
+    accumulator #(
+        .DWIDTH(DWIDTH)
+    ) accum1 (
         .weight_one(weight_one[i]),
         .weight_two(weight_two[i]),
         .weight_three(weight_three[i]),
@@ -339,6 +371,8 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
     );
     
 	lky_neuron # (
+		.DWIDTH(DWIDTH), 
+		.THRESH(1 << FRAC)
 		) lky_f (
 		.curr_in(sum_o_lin[i]),
 		.volt_in(first_ts ? '0 : volt_lky_f_mem[i]), // step 1: start from 0
@@ -347,10 +381,10 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
 		.*
 		); 
 
-    // Select the appropriate weight data
-    assign weight_one[i] = rd_data_w[i][DWIDTH-1:0];             // channel 0
-    assign weight_two[i] = rd_data_w[i][2*DWIDTH-1:DWIDTH];      // channel 1
-    assign weight_three[i] = rd_data_w[i][3*DWIDTH-1:2*DWIDTH];  // channel 2
+    // Select the channel weights and sign-extend them to the datapath width
+    assign weight_one[i]   = DWIDTH'($signed(rd_data_w[i][WWIDTH-1:0]));           // channel 0
+    assign weight_two[i]   = DWIDTH'($signed(rd_data_w[i][2*WWIDTH-1:WWIDTH]));    // channel 1
+    assign weight_three[i] = DWIDTH'($signed(rd_data_w[i][3*WWIDTH-1:2*WWIDTH]));  // channel 2
 
 end
 

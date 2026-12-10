@@ -39,7 +39,7 @@ logic [7:0] num_steps;
 logic busy;
 logic done;
 logic [3:0] prediction;
-logic [7:0] spk_count [10];
+logic [9:0][7:0] spk_count;
 
 sys_top #(
 	.DIMENSIONS(DIM)

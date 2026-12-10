@@ -1,0 +1,21 @@
+# MAX 10 resource synthesis of fpga_top (flattened, like a real build).
+#
+# Run from rtl/:
+#     yosys -s syn/fpga_top.ys -l syn/fpga_top.log
+#
+# Report: the final `stat` (LUTs = fiftyfivenm_lcell_comb, registers = dffeas,
+# block RAMs = $__M9K_ALTSYNCRAM_SINGLEPORT_FULL). See syn/SYNTHESIS.md.
+
+script syn/read_design.ys
+
+# A plain `synth_intel -family max10 -top fpga_top` fails in Yosys 0.67:
+#     brams_map_m9k.v:1: ERROR: Can't find object for defparam `INIT`!
+# The M9K rules accept memories with initial contents ($readmemh), but the
+# M9K mapping file has no INIT parameter. Workaround: run synth_intel in two
+# halves around the BRAM step, doing memory_bram (M9K inference) ourselves and
+# skipping the broken techmap. The M9K cells stay as $__M9K_ALTSYNCRAM_* boxes,
+# which is fine for counting resources. (Quartus does its own RAM mapping.)
+synth_intel -family max10 -top fpga_top -run :map_bram
+memory_bram -rules +/intel/common/brams_m9k.txt
+synth_intel -family max10 -top fpga_top -run map_ffram:
+stat

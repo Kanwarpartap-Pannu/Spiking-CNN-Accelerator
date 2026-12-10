@@ -10,6 +10,7 @@ TOP 				?= sys_top_tb
 
 VERILATOR_FLAGS = \
 	-Iutils \
+	-Iutils/export \
 	-Isim \
 	-I$(UVM_HOME)/src \
 	-Itb

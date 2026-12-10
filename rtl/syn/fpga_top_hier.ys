@@ -1,0 +1,16 @@
+# MAX 10 synthesis of fpga_top WITHOUT flattening: resources per module.
+#
+# Run from rtl/:
+#     yosys -s syn/fpga_top_hier.ys -l syn/fpga_top_hier.log
+#
+# Module boundaries block cross-module optimisation (e.g. constants are not
+# pushed into submodules), so the total is higher than the flattened build in
+# fpga_top.ys. Use it for the breakdown, not for the total.
+
+script syn/read_design.ys
+
+# same M9K workaround as fpga_top.ys
+synth_intel -family max10 -top fpga_top -noflatten -run :map_bram
+memory_bram -rules +/intel/common/brams_m9k.txt
+synth_intel -family max10 -top fpga_top -noflatten -run map_ffram:
+stat -top fpga_top

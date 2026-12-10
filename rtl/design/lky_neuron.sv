@@ -6,7 +6,7 @@
 //   spk      = volt_out > THRESH
 //
 // beta = 2^-BETA_SHIFT (BETA_SHIFT = 1 -> beta = 0.5), done as an arithmetic
-// shift. Values are Q8.8 (THRESH = 256 is 1.0), matching model/export_rtl.py.
+// shift. Fixed point: THRESH = 2^FRAC is 1.0 (snn_top passes it), matching model/export_rtl.py.
 module lky_neuron #(
 	parameter int DWIDTH = 32,
 	parameter int BETA_SHIFT = 1,

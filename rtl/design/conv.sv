@@ -3,6 +3,7 @@
 module conv #(
 	DIMENSIONS = 5, 
 	DWIDTH = 32, 
+	WWIDTH = DWIDTH,     // stored weight bits, sign-extended to DWIDTH
 	FILE_PATH = "weights.txt"
 	)(
 		input logic clk, 
@@ -21,12 +22,18 @@ module conv #(
 	); 
 
 // filter file: 25 weights (index kh*5+kw, same order as PyTorch weight[c,0,kh,kw])
-// then the channel bias at index 25. Q8.8, 32-bit two's complement.
-logic [DWIDTH-1:0] filter_weights [0:25]; 
+// then the channel bias at index 25. WWIDTH-bit two's complement fixed point,
+// sign-extended to the DWIDTH datapath.
+logic [WWIDTH-1:0] filter_stored [0:25]; 
 
 initial begin 
-	$readmemh(FILE_PATH, filter_weights); 
+	$readmemh(FILE_PATH, filter_stored); 
 end 
+
+logic [DWIDTH-1:0] filter_weights [0:25]; 
+for (genvar k = 0; k < 26; k++) begin : gen_sext
+	assign filter_weights[k] = DWIDTH'($signed(filter_stored[k]));
+end
 
 logic [DWIDTH-1:0] res_one [0:12];
 logic [9:0] window_idx_one; 

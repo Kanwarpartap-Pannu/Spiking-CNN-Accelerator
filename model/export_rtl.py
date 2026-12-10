@@ -21,12 +21,22 @@ RTL needs into rtl/utils/export/:
     mnist_expected.txt   14 lines per image: test-set index, label, golden prediction,
                          float prediction, then the 10 golden spike counts
 
-All weights and biases are Q8.8 fixed point (value * 256, rounded), stored as
-32-bit two's complement hex, same as the scaling in spiking_net.py.
+Number format: signed fixed point with FRAC fractional bits (value * 2^FRAC,
+rounded), two's complement, threshold 1.0 = 2^FRAC.
+  WIDTH   bits of the datapath: conv sums, accumulator sums, membrane voltages.
+          Arithmetic wraps at WIDTH bits like the hardware; the golden model
+          counts any wrap as an overflow. Default 12 (Q8.4: 8 integer bits keep
+          the output voltages from overflowing).
+  WWIDTH  bits of each stored weight and bias, same FRAC. The hardware
+          sign-extends them to WIDTH, so the arithmetic is unchanged; values that
+          don't fit are saturated at export (and counted). Default: the narrowest
+          width that holds every weight exactly (6 bits at FRAC 4). The format is also written to
+rtl/utils/export/fixed_point.svh, which snn_top includes, so the RTL always
+matches the exported files.
 
 The golden model copies the hardware exactly: the same LFSR spike encoder, integer
 conv / Linear sums, and the leaky neuron with beta = 0.5 as an arithmetic shift,
-threshold 256 and reset by subtraction. sys_top_tb compares the RTL against it
+threshold 2^FRAC and reset by subtraction. sys_top_tb compares the RTL against it
 spike for spike.
 
 Training uses rate-coded input spikes (spike = random < pixel), the same encoding
@@ -36,6 +46,8 @@ the hardware's spike encoder uses, so the trained weights suit the hardware.
     python model/export_rtl.py --index 7     # export a different test image
     python model/export_rtl.py --retrain     # train again even if weights exist
     python model/export_rtl.py --batch 20    # UART batch: test images 0..19 (default 10)
+    python model/export_rtl.py --width 16 --frac 8   # another datapath format (Q8.8)
+    python model/export_rtl.py --wwidth 5            # 5-bit weights (largest ones saturate)
 """
 
 import argparse
@@ -62,8 +74,12 @@ OUT = DIM - K + 1        # 24: conv output size
 NUM_WIN = OUT * OUT      # 576 windows per time step
 CH = 3                   # conv channels
 NOUT = 10                # output neurons
-SCALE = 256              # Q8.8
-THRESH = 256             # 1.0 in Q8.8 (lky_neuron THRESH)
+# number format (set by --width / --frac through set_format)
+WIDTH = 12               # datapath bits: sums and voltages
+FRAC = 4                 # fractional bits: Q(WIDTH-FRAC).FRAC
+WWIDTH = 12              # stored weight / bias bits (same FRAC)
+SCALE = 1 << FRAC        # 1.0
+THRESH = 1 << FRAC       # lky_neuron THRESH = 1.0
 BETA_SHIFT = 1           # beta = 0.5 (lky_neuron BETA_SHIFT)
 LFSR_SEED = 0xACE1       # spike_encoder seed
 NUM_STEPS = 50
@@ -144,16 +160,66 @@ def train(epochs):
     return net
 
 
+# ---- number format --------------------------------------------------------------------
+def set_format(width, frac, wwidth=None):
+    """Select the fixed-point format used by quantize / wrap / golden / export.
+    wwidth: stored weight bits (default = width)."""
+    global WIDTH, FRAC, WWIDTH, SCALE, THRESH
+    wwidth = width if wwidth is None else wwidth
+    assert 2 <= width <= 32 and 0 <= frac < width and 2 <= wwidth <= width, (width, frac, wwidth)
+    WIDTH, FRAC, WWIDTH = width, frac, wwidth
+    SCALE = THRESH = 1 << frac
+
+
+def fmt_name():
+    return f"Q{WIDTH - FRAC}.{FRAC} ({WIDTH}-bit datapath, {WWIDTH}-bit weights)"
+
+
+def min_wwidth(net):
+    """Narrowest weight width that holds every quantized weight and bias exactly."""
+    q = quantize_net(net, width=WIDTH)
+    lo = min(int(v.min()) for v in q.values())
+    hi = max(int(v.max()) for v in q.values())
+    return max((-lo - 1).bit_length(), hi.bit_length()) + 1
+
+
+def wrap(a):
+    """Two's complement wrap to WIDTH bits, what the hardware adders do on overflow."""
+    m = 1 << WIDTH
+    return ((np.asarray(a, dtype=np.int64) + (m >> 1)) % m) - (m >> 1)
+
+
 # ---- quantization -------------------------------------------------------------------
-def quantize(t):
-    """float tensor -> Q8.8 int64 array, rounded like spiking_net.py."""
-    return np.floor(t.detach().cpu().numpy().astype(np.float64) * SCALE + 0.5).astype(np.int64)
+def quantize(t, stats=None, width=None):
+    """float tensor -> fixed-point int64 array: round(value * 2^FRAC), saturated to
+    width bits (default WWIDTH). stats (dict) counts saturated values under 'saturated'."""
+    width = WWIDTH if width is None else width
+    q = np.floor(t.detach().cpu().numpy().astype(np.float64) * SCALE + 0.5).astype(np.int64)
+    lo, hi = -(1 << (width - 1)), (1 << (width - 1)) - 1
+    if stats is not None:
+        stats["saturated"] = stats.get("saturated", 0) + int(((q < lo) | (q > hi)).sum())
+    return np.clip(q, lo, hi)
 
 
-def hex32(v):
-    v = int(v)
-    assert -(1 << 31) <= v < (1 << 31), v
-    return f"{v & 0xFFFFFFFF:08x}"
+def quantize_net(net, stats=None, width=None):
+    """All weights and biases, WWIDTH bits each (or width)."""
+    sd = net.state_dict()
+    return {
+        "conv_w": quantize(sd["0.weight"], stats, width)[:, 0],    # [3, 5, 5]
+        "conv_b": quantize(sd["0.bias"], stats, width),            # [3]
+        "lin_w": quantize(sd["3.weight"], stats, width),           # [10, 1728], index c*576 + p
+        "lin_b": quantize(sd["3.bias"], stats, width),             # [10]
+    }
+
+
+def hexw(v, n=1):
+    """n weights packed into one hex word, WWIDTH bits each, first value in the low bits."""
+    word = 0
+    for k, x in enumerate(v if n > 1 else [v]):
+        x = int(x)
+        assert -(1 << (WWIDTH - 1)) <= x < (1 << (WWIDTH - 1)), x
+        word |= (x & ((1 << WWIDTH) - 1)) << (k * WWIDTH)
+    return f"{word:0{(n * WWIDTH + 3) // 4}x}"
 
 
 # ---- bit-exact model of the hardware --------------------------------------------------
@@ -173,15 +239,28 @@ def lfsr_spikes(image_u8, num_steps, seed=LFSR_SEED):
     return out.reshape(num_steps, DIM, DIM), s
 
 
-def lif(v, current):
-    """lky_neuron: reset = v > THRESH; v' = (v >>> 1) + I - reset*THRESH; spk = v' > THRESH."""
+def lif(v, current, stats=None):
+    """lky_neuron: reset = v > THRESH; v' = (v >>> 1) + I - reset*THRESH; spk = v' > THRESH.
+    WIDTH-bit wrap like the hardware."""
     reset = (v > THRESH).astype(np.int64)
-    v_new = (v >> BETA_SHIFT) + current - reset * THRESH
+    v_new = checked_wrap((v >> BETA_SHIFT) + current - reset * THRESH, stats)
     return v_new, (v_new > THRESH).astype(np.int64)
 
 
-def golden(spikes_in, q):
-    """Integer forward pass, the same arithmetic as the RTL. Returns output spikes [T, 10]."""
+def checked_wrap(a, stats=None):
+    """wrap() and count the values that did not fit (stats['overflow'])."""
+    w = wrap(a)
+    if stats is not None:
+        stats["overflow"] = stats.get("overflow", 0) + int((w != a).sum())
+    return w
+
+
+def golden(spikes_in, q, stats=None):
+    """Integer forward pass, the same arithmetic as the RTL (WIDTH-bit wrap).
+    Returns output spikes [T, 10]. stats (dict) counts wrapped values under 'overflow'.
+
+    Wrapping only the end result of each sum is exact: two's complement addition
+    modulo 2^WIDTH gives the same bits whatever order the hardware adds in."""
     cw, cb, lw, lb = q["conv_w"], q["conv_b"], q["lin_w"], q["lin_b"]
     v1 = np.zeros((CH, OUT, OUT), dtype=np.int64)
     v2 = np.zeros(NOUT, dtype=np.int64)
@@ -191,12 +270,11 @@ def golden(spikes_in, q):
         for kh in range(K):
             for kw in range(K):
                 cur1 += cw[:, kh, kw, None, None] * s[None, kh:kh + OUT, kw:kw + OUT]
-        v1, spk1 = lif(v1, cur1)
-        cur2 = lb + lw @ spk1.reshape(-1)          # flatten order: channel, row, col
-        v2, spk2 = lif(v2, cur2)
+        cur1 = checked_wrap(cur1, stats)
+        v1, spk1 = lif(v1, cur1, stats)
+        cur2 = checked_wrap(lb + lw @ spk1.reshape(-1), stats)   # flatten order: channel, row, col
+        v2, spk2 = lif(v2, cur2, stats)
         out[t] = spk2
-        for a in (cur1, v1, cur2, v2):
-            assert np.abs(a).max() < (1 << 31), "value does not fit in 32 bits"
     return out
 
 
@@ -216,13 +294,12 @@ def write(name, header, lines):
 
 def export(net, index, golden_eval, batch, batch_start):
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    sd = net.state_dict()
-    q = {
-        "conv_w": quantize(sd["0.weight"])[:, 0],    # [3, 5, 5]
-        "conv_b": quantize(sd["0.bias"]),            # [3]
-        "lin_w": quantize(sd["3.weight"]),           # [10, 1728], index c*576 + p
-        "lin_b": quantize(sd["3.bias"]),             # [10]
-    }
+    qstats = {}
+    q = quantize_net(net, qstats)
+    write("fixed_point.svh",
+          [f"number format written by model/export_rtl.py: {fmt_name()}",
+           "included by snn_top.sv; re-run the export to change it"],
+          [f"`define SNN_DWIDTH {WIDTH}", f"`define SNN_FRAC {FRAC}", f"`define SNN_WWIDTH {WWIDTH}"])
 
     test = mnist(False)
     image = test.data[index].numpy().astype(np.uint8)   # raw 0-255 pixels
@@ -232,23 +309,24 @@ def export(net, index, golden_eval, batch, batch_start):
           [f"{p:02x}" for p in image.reshape(-1)])
 
     for c in range(CH):
-        lines = [hex32(w) for w in q["conv_w"][c].reshape(-1)] + [hex32(q["conv_b"][c])]
+        lines = [hexw(w) for w in q["conv_w"][c].reshape(-1)] + [hexw(q["conv_b"][c])]
         write(f"conv_w{c}.txt",
               [f"conv channel {c}: 25 weights (index kh*5+kw, top-left first), then bias at index 25",
-               "Q8.8, 32-bit two's complement"], lines)
+               f"{fmt_name()} two's complement"], lines)
 
     for n in range(NOUT):
         w = q["lin_w"][n].reshape(CH, NUM_WIN)          # [channel, position]
-        lines = [hex32(w[2, p]) + hex32(w[1, p]) + hex32(w[0, p]) for p in range(NUM_WIN)]
+        lines = [hexw([w[0, p], w[1, p], w[2, p]], 3) for p in range(NUM_WIN)]
         write(f"lin_w{n}.txt",
               [f"Linear weights for output neuron {n}: line p = conv output position row*{OUT}+col",
-               "each line {channel 2, channel 1, channel 0}, Q8.8, 32-bit two's complement each"], lines)
+               f"each line {{channel 2, channel 1, channel 0}}, {WWIDTH} bits each, {fmt_name()}"], lines)
 
-    write("lin_b.txt", ["Linear bias per output neuron, Q8.8, 32-bit two's complement"],
-          [hex32(b) for b in q["lin_b"]])
+    write("lin_b.txt", [f"Linear bias per output neuron, {fmt_name()} two's complement"],
+          [hexw(b) for b in q["lin_b"]])
 
     spikes_in, _ = lfsr_spikes(image, NUM_STEPS)   # first image after power-up
-    gold = golden(spikes_in, q)
+    gstats = {}
+    gold = golden(spikes_in, q, gstats)
     flt = float_model_spikes(net, spikes_in)
     gold_counts, flt_counts = gold.sum(0), flt.sum(0)
     gold_pred, flt_pred = int(np.argmax(gold_counts)), int(np.argmax(flt_counts))
@@ -262,8 +340,10 @@ def export(net, index, golden_eval, batch, batch_start):
           [f"{label:x}", f"{gold_pred:x}", f"{flt_pred:x}"])
 
     print(f"\nexported test image {index} (label {label}) to {EXPORT_DIR.relative_to(ROOT)}/")
+    print(f"  number format: {fmt_name()}, 1.0 = {SCALE}; "
+          f"weights saturated: {qstats.get('saturated', 0)}, overflows in this image: {gstats.get('overflow', 0)}")
     print(f"  weight range: conv [{q['conv_w'].min()}, {q['conv_w'].max()}], "
-          f"lin [{q['lin_w'].min()}, {q['lin_w'].max()}]  (Q8.8, 256 = 1.0)")
+          f"lin [{q['lin_w'].min()}, {q['lin_w'].max()}]")
     print(f"  golden (hardware) counts: {gold_counts.tolist()}  -> prediction {gold_pred}")
     print(f"  float model counts      : {flt_counts.tolist()}  -> prediction {flt_pred}")
 
@@ -275,7 +355,7 @@ def export(net, index, golden_eval, batch, batch_start):
             img = test.data[i].numpy().astype(np.uint8)
             lab = int(test.targets[i])
             s_in, state = lfsr_spikes(img, NUM_STEPS, state)
-            g = golden(s_in, q).sum(0)
+            g = golden(s_in, q, gstats).sum(0)
             f = float_model_spikes(net, s_in).sum(0)
             gp, fp = int(np.argmax(g)), int(np.argmax(f))
             ok += int(gp == lab)
@@ -287,7 +367,7 @@ def export(net, index, golden_eval, batch, batch_start):
         write("mnist_expected.txt", ["14 lines per image: test index (low byte), label, golden prediction, "
                                      "float prediction, golden spike counts of neurons 0..9"], expected)
         print(f"  UART batch: test images {batch_start}..{batch_start + batch - 1}, "
-              f"golden model correct on {ok}/{batch}")
+              f"golden model correct on {ok}/{batch}, overflows so far {gstats.get('overflow', 0)}")
 
     if golden_eval:
         ok_g = ok_f = 0
@@ -308,9 +388,14 @@ def main():
     ap.add_argument("--batch", type=int, default=10,
                     help="images in the UART test batch (default 10, 0 = skip)")
     ap.add_argument("--batch-start", type=int, default=0, help="first test image of the batch (default 0)")
+    ap.add_argument("--width", type=int, default=12, help="datapath bits: sums and voltages (default 12)")
+    ap.add_argument("--frac", type=int, default=4, help="fractional bits (default 4: Q8.4 at 12 bits)")
+    ap.add_argument("--wwidth", type=int, default=0,
+                    help="stored weight/bias bits (default 0 = narrowest width that holds every weight exactly)")
     ap.add_argument("--golden-eval", type=int, default=100,
                     help="also score golden vs float on the first N test images (0 = skip)")
     args = ap.parse_args()
+    set_format(args.width, args.frac)
 
     torch.manual_seed(0)
     if WEIGHTS_PT.exists() and not args.retrain:
@@ -320,6 +405,7 @@ def main():
     else:
         net = train(args.epochs)
     net.eval()
+    set_format(args.width, args.frac, args.wwidth or min_wwidth(net))
     export(net, args.index, args.golden_eval, args.batch, args.batch_start)
 
 
