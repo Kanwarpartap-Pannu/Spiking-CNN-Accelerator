@@ -18,7 +18,7 @@ Columns:
     wbits     stored weight/bias bits (WWIDTH; equal to width unless given)
     sat       weights/biases that did not fit and were saturated at export
     ovf_img   test images in which any sum or voltage wrapped (overflowed)
-    M9K       M9K blocks for the 10 linear-weight memories (577 x 3*WWIDTH each),
+    M9K       M9K blocks for the 10 linear-weight memories (145 x 16*WWIDTH each),
               using the best Yosys MAX 10 M9K shape
 """
 
@@ -85,7 +85,7 @@ def main():
             ok += int(np.argmax(E.golden(spikes[i], q, gs).sum(0)) == labels[i])
             ovf_img += int(gs.get("overflow", 0) > 0)
         print(f"{'Q%d.%d' % (width - frac, frac):>8} {width:>5} {frac:>4} {wwidth:>5} {100 * ok / n:>7.2f} "
-              f"{qs.get('saturated', 0):>5} {ovf_img:>7} {10 * m9k_blocks(E.NUM_WIN + 1, 3 * wwidth):>4}",
+              f"{qs.get('saturated', 0):>5} {ovf_img:>7} {10 * m9k_blocks(E.NPOS + 1, E.CH * wwidth):>4}",
               flush=True)
 
 

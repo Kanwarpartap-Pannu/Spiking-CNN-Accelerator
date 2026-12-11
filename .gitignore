@@ -12,3 +12,6 @@ rtl/syn/*.log
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Architecture sweep checkpoints (the chosen one is model/snn_weights.pt)
+model/arch_sweep/*.pt

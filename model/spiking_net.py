@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 # coding: utf-8
 
+# The original school project's notebook: the first 3-channel network, 50 time steps.
+# The network the hardware runs now (16 channels, 2x2 pooling, 2 time steps) is
+# trained and exported by model/export_rtl.py.
+
 # In[147]:
 
 

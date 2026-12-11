@@ -18,10 +18,12 @@
 // model/export_rtl.py); add them to the FPGA project so the memories are
 // initialized at configuration.
 
+`include "fixed_point.svh"   // SNN_NUM_STEPS, written by model/export_rtl.py
+
 module fpga_top #(
 	parameter int CLK_FREQ   = 100_000_000,
 	parameter int BAUD       = 115_200,
-	parameter int NUM_STEPS  = 50,
+	parameter int NUM_STEPS  = `SNN_NUM_STEPS,   // time steps per image (2)
 	parameter int DIMENSIONS = 28
 	)(
 	input  logic clk,

@@ -6,11 +6,13 @@
 // the neuron with the highest count. Everything it tracks (pix_idx, step_in,
 // step_out, spk_count) is a plain signal, so it shows up in the waveform.
 
+`include "fixed_point.svh"   // SNN_NUM_STEPS
+
 module snn_top_tb;
 
 // ---- test settings -----------------------------------------------------------
 localparam int    DIM       = 28;       // image is DIM x DIM pixels (weight files are sized for 28)
-localparam int    NUM_STEPS = 50;       // time steps per forward pass
+localparam int    NUM_STEPS = `SNN_NUM_STEPS;  // time steps per forward pass (as exported)
 localparam int    NUM_PIX   = DIM*DIM;
 localparam int    NUM_WIN   = (DIM-4)*(DIM-4);
 localparam string IMG_FILE  = "";       // optional hex file, one pixel per line, row-major
@@ -28,8 +30,7 @@ logic [9:0] spk_out_lky_f;
 logic spk_out_valid_f;
 
 snn_top # (
-	.DIMENSIONS(DIM),
-	.NUM_STEPS(NUM_STEPS)
+	.DIMENSIONS(DIM)
 	) top_1 (
 	.* );
 
@@ -110,7 +111,7 @@ initial begin
 	$display("  spike counts, neuron 0..9: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d  ->  prediction %0d",
 		spk_count[0], spk_count[1], spk_count[2], spk_count[3], spk_count[4],
 		spk_count[5], spk_count[6], spk_count[7], spk_count[8], spk_count[9], prediction);
-	$display("  step 1 ignored %0d non-zero leftover voltages (conv neuron 1)", stale_ignored);
+	$display("  step 1 ignored %0d non-zero leftover voltages (conv channel 0)", stale_ignored);
 	$display("==== RESULT: %s, %0d error(s) ====", (errors == 0) ? "PASS" : "FAIL", errors);
 	$display("");
 	$finish;
@@ -153,23 +154,23 @@ always @(posedge clk) begin
 		lky_step <= 0;
 	end
 	else begin
-		if (top_1.result_one_valid_lky_one) begin
-			if (top_1.first_lky_one != (lky_step == 0)) begin
-				$display("ERROR: window %0d of step %0d has first_lky_one = %0b", top_1.ptr_one_lky_one, lky_step, top_1.first_lky_one);
+		if (top_1.valid_lky) begin
+			if (top_1.first_lky != (lky_step == 0)) begin
+				$display("ERROR: window %0d of step %0d has first_lky = %0b", top_1.ptr_lky, lky_step, top_1.first_lky);
 				errors++;
 			end
 			if (lky_step == 0) begin
-				if (top_1.lky_1.volt_in != 0) begin
-					$display("ERROR: step 1 window %0d read volt %0h, expected 0", top_1.ptr_one_lky_one, top_1.lky_1.volt_in);
+				if (top_1.gen_lky[0].lky.volt_in != 0) begin
+					$display("ERROR: step 1 window %0d read volt %0h, expected 0", top_1.ptr_lky, top_1.gen_lky[0].lky.volt_in);
 					errors++;
 				end
-				if (top_1.rd_data_one != 0) stale_ignored++;
+				if (top_1.rd_volt_ch0 != 0) stale_ignored++;
 			end
-			else if (top_1.lky_1.volt_in != top_1.rd_data_one) begin
-				$display("ERROR: step %0d window %0d did not read its stored voltage", lky_step, top_1.ptr_one_lky_one);
+			else if (top_1.gen_lky[0].lky.volt_in != top_1.rd_volt_ch0) begin
+				$display("ERROR: step %0d window %0d did not read its stored voltage", lky_step, top_1.ptr_lky);
 				errors++;
 			end
-			if (top_1.ptr_one_lky_one == 10'(NUM_WIN-1)) lky_step <= lky_step + 1;
+			if (top_1.ptr_lky == 10'(NUM_WIN-1)) lky_step <= lky_step + 1;
 		end
 		if (top_1.ts_done && (top_1.first_ts != (step_out == 0))) begin
 			$display("ERROR: output neurons: first_ts = %0b at the end of step %0d", top_1.first_ts, step_out);

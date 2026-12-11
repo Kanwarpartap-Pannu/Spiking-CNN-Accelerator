@@ -3,15 +3,20 @@
 // RTL always matches them.
 `include "fixed_point.svh"
 
+//
+// Network: Conv2d(1, NUM_CH, 5) -> Leaky -> 2x2 max pool -> Linear(NUM_CH*12*12, 10) -> Leaky
+//
+// The image streams in one pixel per clock. Every conv channel has its own conv
+// unit and neuron, all fed by the one sliding window, so a time step takes one
+// pass over the image (784 cycles) whatever NUM_CH is. The conv spikes are
+// OR-pooled 2x2 and each pooled position (all channels at once) is added into
+// the 10 Linear accumulators as it is produced.
 module snn_top #(
 	parameter int DIMENSIONS = 28, 
 	// weight files written by model/export_rtl.py
-	parameter FILTER_0 = "utils/export/conv_w0.txt",  // conv channel 0: 25 weights + bias
-	parameter FILTER_1 = "utils/export/conv_w1.txt", 
-	parameter FILTER_2 = "utils/export/conv_w2.txt", 
-	parameter LIN_DIR  = "utils/export/",             // lin_w0.txt .. lin_w9.txt, lin_b.txt
-	parameter int NUM_STEPS = 50, 
-	parameter int AWIDTH = 32, 
+	parameter CONV_DIR = "utils/export/",   // conv_w00.txt .. conv_w<NUM_CH-1>.txt: 25 weights + bias
+	parameter LIN_DIR  = "utils/export/",   // lin_w0.txt .. lin_w9.txt, lin_b.txt
+	parameter int NUM_CH = `SNN_CH,         // conv channels
 	parameter int DWIDTH = `SNN_DWIDTH,   // datapath bits: every sum and membrane voltage
 	parameter int WWIDTH = `SNN_WWIDTH,   // stored weight and bias bits (sign-extended to DWIDTH)
 	parameter int FRAC   = `SNN_FRAC      // fractional bits of both: threshold 1.0 = 2^FRAC
@@ -68,208 +73,121 @@ sliding_window # (
 		.*
 		); 
 	
-// CONVULTION SETUP 
-// IN: clk, reset, data_i, window_idx
-// OUT: result_o, window_idx_o 
-logic [DWIDTH-1:0] result_one_conv; 
-logic result_one_valid_conv; 
-logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_one_conv; 
-logic first_one_conv; // first-step flag, travels with each window
-conv #(
-	.DIMENSIONS(DIMENSIONS), 
-	.DWIDTH(DWIDTH), 
-	.WWIDTH(WWIDTH), 
-	.FILE_PATH(FILTER_0)
-	) conv_1 (
-		.data_i(window_o), 
-		.result_o(result_one_conv), 
-		.result_valid(result_one_valid_conv), 
-		.window_idx_o(ptr_one_conv), 
-		.first_i(first_step), 
-		.first_o(first_one_conv), 
-		.*
-		); 
+// CONV LAYER: NUM_CH conv units on the same window, one leaky neuron each.
+// Conv unit 0's valid / index / first flag stand for all of them (they are identical).
+logic [DWIDTH-1:0] result_conv [NUM_CH]; 
+logic result_valid_conv [NUM_CH]; 
+logic [9:0] ptr_conv [NUM_CH]; 
+logic first_conv [NUM_CH]; 
 
-// IN: clk, reset, data_i, window_idx
-// OUT: result_o, window_idx_o 
-logic [DWIDTH-1:0] result_two_conv; 
-logic result_two_valid_conv; 
-logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_two_conv; 
-conv #(
-	.DIMENSIONS(DIMENSIONS), 
-	.DWIDTH(DWIDTH), 
-	.WWIDTH(WWIDTH), 
-	.FILE_PATH(FILTER_1)
-	) conv_2 (
-		.data_i(window_o), 
-		.result_o(result_two_conv), 
-		.result_valid(result_two_valid_conv), 
-		.window_idx_o(ptr_two_conv), 
-		.first_i(first_step), 
-		.first_o(), 
-		.*
-		); 
+for (genvar c = 0; c < NUM_CH; c++) begin : gen_conv
+	conv #(
+		.DIMENSIONS(DIMENSIONS), 
+		.DWIDTH(DWIDTH), 
+		.WWIDTH(WWIDTH), 
+		.FILE_PATH({CONV_DIR, "conv_w", 8'(8'd48 + c / 10), 8'(8'd48 + c % 10), ".txt"})  // conv_w<cc>.txt
+		) conv_u (
+			.data_i(window_o), 
+			.result_o(result_conv[c]), 
+			.result_valid(result_valid_conv[c]), 
+			.window_idx_o(ptr_conv[c]), 
+			.first_i(first_step), 
+			.first_o(first_conv[c]), 
+			.*
+			); 
+end
 
-// IN: clk, reset, data_i, window_idx
-// OUT: result_o, window_idx_o 
-logic [DWIDTH-1:0] result_three_conv; 
-logic result_three_valid_conv; 
-logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_three_conv; 
-conv #(
-	.DIMENSIONS(DIMENSIONS), 
-	.DWIDTH(DWIDTH), 
-	.WWIDTH(WWIDTH), 
-	.FILE_PATH(FILTER_2)
-	) conv_3 (
-		.data_i(window_o), 
-		.result_o(result_three_conv), 
-		.result_valid(result_three_valid_conv), 
-		.window_idx_o(ptr_three_conv), 
-		.first_i(first_step), 
-		.first_o(), 
-		.*
-		); 
-
-logic [DWIDTH-1:0] result_conv [0:2];  
-assign result_conv[0] = result_one_conv; 
-assign result_conv[1] = result_two_conv; 
-assign result_conv[2] = result_three_conv; 
-
-// STAGE TWO: LKY_ONE 
+// STAGE TWO: CONV NEURONS 
 
 // pipeline registers 
-logic [DWIDTH-1:0] result_lky [0:2] ;  
-logic result_one_valid_lky_one; 
-logic [$clog2((DIMENSIONS*DIMENSIONS)-1)-1:0] ptr_one_lky_one; 
-logic first_lky_one; 
+logic [DWIDTH-1:0] result_lky [NUM_CH];  
+logic valid_lky; 
+logic [9:0] ptr_lky; 
+logic first_lky; 
 always_ff @(posedge clk) begin 
 	if (!reset) begin
-		for (int i=0; i<3; i++) begin 
-			result_lky[i] <= 0; 
-		end
-		result_one_valid_lky_one <= 0; 
-		ptr_one_lky_one <= 0; 
-		first_lky_one <= 0; 
+		for (int c=0; c<NUM_CH; c++) result_lky[c] <= 0; 
+		valid_lky <= 0; 
+		ptr_lky <= 0; 
+		first_lky <= 0; 
 	end
 	else begin 
-		for (int i=0; i<3; i++) begin 
-			result_lky[i] <= result_conv[i]; 
-		end
-		result_one_valid_lky_one <= result_one_valid_conv; 
-		ptr_one_lky_one <= ptr_one_conv; 
-		first_lky_one <= first_one_conv; 
+		for (int c=0; c<NUM_CH; c++) result_lky[c] <= result_conv[c]; 
+		valid_lky <= result_valid_conv[0]; 
+		ptr_lky <= ptr_conv[0]; 
+		first_lky <= first_conv[0]; 
 	end
 end
 
-// IN: clk, reset, curr_in, volt_in 
-// OUT: spk, volt_out 
-logic spk_lky_one; 
-logic [DWIDTH-1:0] volt_out_lky_one; 
-lky_neuron # (
-	.DWIDTH(DWIDTH), 
-	.THRESH(1 << FRAC)
-	) lky_1 (
-	.curr_in(result_lky[0]),
-	.volt_in(first_lky_one ? '0 : rd_data_one), // step 1: ignore what is in memory
-	.spk(spk_lky_one), 
-	.volt_out(volt_out_lky_one),
-	.*
-	); 
-
-// IN: clk, reset, curr_in, volt_in 
-// OUT: spk, volt_out 
-logic spk_lky_two; 
-logic [DWIDTH-1:0] volt_out_lky_two; 
-lky_neuron # (
-	.DWIDTH(DWIDTH), 
-	.THRESH(1 << FRAC)
-	) lky_2 (
-	.curr_in(result_lky[1]),
-	.volt_in(first_lky_one ? '0 : rd_data_two), 
-	.spk(spk_lky_two), 
-	.volt_out(volt_out_lky_two),
-	.*
-	); 
-
-// IN: clk, reset, curr_in, volt_in 
-// OUT: spk, volt_out 
-logic spk_lky_three; 
-logic [DWIDTH-1:0] volt_out_lky_three; 
-lky_neuron # (
-	.DWIDTH(DWIDTH), 
-	.THRESH(1 << FRAC)
-	) lky_3 (
-	.curr_in(result_lky[2]),
-	.volt_in(first_lky_one ? '0 : rd_data_three), 
-	.spk(spk_lky_three), 
-	.volt_out(volt_out_lky_three),
-	.*
-	); 
-//MEMORY setup - holds voltages for conv leaky neurons and the linear weights 
-//IN: clk, reset addr, wr_en, read_en, block_in
-//OUT: block_o, block_valid 
+// One voltage memory for all channels: word = {channel NUM_CH-1, ..., channel 0},
+// DWIDTH bits each, one word per window position. All channels use the same address.
 // sized to the memory's address port: .* connections must match its width exactly
 logic [MEM_AW-1:0] rd_addr; 
 // read ahead; after the last window wrap to 0 so window 0 of the next time step is ready
-assign rd_addr = (!reset || ptr_one_lky_one == LAST_WINDOW) ? '0 : MEM_AW'(ptr_one_lky_one + 1'b1);
+assign rd_addr = (!reset || ptr_lky == 10'(LAST_WINDOW)) ? '0 : MEM_AW'(ptr_lky + 1'b1);
 logic [MEM_AW-1:0] wr_addr; 
-assign wr_addr = MEM_AW'(ptr_one_lky_one); 
+assign wr_addr = MEM_AW'(ptr_lky); 
 logic wr_en; 
-assign wr_en = result_one_valid_lky_one; 
+assign wr_en = valid_lky; 
 logic rd_en; 
-assign rd_en = (!reset) ? 1 : result_one_valid_lky_one; 
+assign rd_en = (!reset) ? 1 : valid_lky; 
 
-logic [(DWIDTH)-1:0] wr_data_one; 
-assign wr_data_one = volt_out_lky_one; 
-logic [(DWIDTH)-1:0] rd_data_one; 
+logic [NUM_CH*DWIDTH-1:0] wr_volt; 
+logic [NUM_CH*DWIDTH-1:0] rd_volt; 
 neuron_mem # (
-	.BLOCK_SIZE(6), 
-	.DWIDTH(DWIDTH), 
-	.NEURON_COUNT(NUM_WINDOWS), 
-	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
-	) mem_1 (
-	.wr_data(wr_data_one), 
-	.rd_data(rd_data_one), 
+	.DWIDTH(NUM_CH*DWIDTH), 
+	.NEURON_COUNT(NUM_WINDOWS)
+	) volt_mem (
+	.wr_data(wr_volt), 
+	.rd_data(rd_volt), 
 	.* 	
 		);
 
-logic [(DWIDTH)-1:0] wr_data_two; 
-assign wr_data_two = volt_out_lky_two; 
-logic [(DWIDTH)-1:0] rd_data_two; 
-neuron_mem # (
-	.BLOCK_SIZE(6), 
-	.DWIDTH(DWIDTH), 
-	.NEURON_COUNT(NUM_WINDOWS), 
-	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
-	) mem_2 (
-	.wr_data(wr_data_two), 
-	.rd_data(rd_data_two), 
-	.* 	
-		);
+logic [DWIDTH-1:0] rd_volt_ch0;   // channel 0's stored voltage (checked by the testbenches)
+assign rd_volt_ch0 = rd_volt[DWIDTH-1:0];
 
-logic [(DWIDTH)-1:0] wr_data_three; 
-assign wr_data_three = volt_out_lky_three; 
-logic [(DWIDTH)-1:0] rd_data_three; 
-neuron_mem # (
-	.BLOCK_SIZE(6), 
-	.DWIDTH(DWIDTH), 
-	.NEURON_COUNT(NUM_WINDOWS), 
-	.FILE_PATH("utils/weights.txt")   // ignored: first_step reads 0 in step 1
-	) mem_3 (
-	.wr_data(wr_data_three), 
-	.rd_data(rd_data_three), 
-	.* 	
-		);
+logic [NUM_CH-1:0] spk_lky; 
+for (genvar c = 0; c < NUM_CH; c++) begin : gen_lky
+	lky_neuron # (
+		.DWIDTH(DWIDTH), 
+		.THRESH(1 << FRAC)
+		) lky (
+		.curr_in(result_lky[c]),
+		.volt_in(first_lky ? '0 : rd_volt[c*DWIDTH +: DWIDTH]), // step 1: ignore what is in memory
+		.spk(spk_lky[c]), 
+		.volt_out(wr_volt[c*DWIDTH +: DWIDTH]),
+		.*
+		); 
+end
 
-logic [2:0] spk_lky; 
-assign spk_lky = {spk_lky_three, spk_lky_two, spk_lky_one};
+// STAGE THREE: 2x2 POOL (OR of the spikes) 
+localparam int NPOS = (STRIDE/2)*(STRIDE/2);    // 144 pooled positions
+localparam int POS_AW = $clog2(NPOS);
+logic [NUM_CH-1:0] spk_pool; 
+logic valid_pool; 
+logic [POS_AW-1:0] idx_pool; 
+logic first_pool; 
+spike_pool #(
+	.OUT(STRIDE), 
+	.NUM_CH(NUM_CH)
+	) pool (
+	.spk_in(spk_lky), 
+	.valid_in(valid_lky), 
+	.first_in(first_lky), 
+	.spk_out(spk_pool), 
+	.valid_out(valid_pool), 
+	.idx_out(idx_pool), 
+	.first_out(first_pool), 
+	.*
+	); 
 
-// STAGE 3: LIN 
+// STAGE FOUR: LIN 
 //
-// Pipeline Registers 
-logic [2:0] spk_lin; 
+// The pooled position addresses the weight memories this cycle; next cycle the
+// weights are out and the spikes (registered here) meet them in the accumulators.
+logic [NUM_CH-1:0] spk_lin; 
 logic valid_lin; 
-logic [9:0] ptr_lin;
+logic [POS_AW-1:0] ptr_lin;
 logic first_lin; 
 always_ff @(posedge clk) begin 
 	if (!reset) begin 
@@ -279,54 +197,51 @@ always_ff @(posedge clk) begin
 		first_lin <= 0; 
 	end
 	else begin 
-		spk_lin <= spk_lky; 
-		valid_lin <= result_one_valid_lky_one; 
-		ptr_lin <= ptr_one_lky_one; 
-		first_lin <= first_lky_one; 
+		spk_lin <= spk_pool; 
+		valid_lin <= valid_pool; 
+		ptr_lin <= idx_pool; 
+		first_lin <= first_pool; 
 	end
 
 end	
 
-//accumulator
-//IN: clk, reset, spk_data_in, weight_one, weight_two , weight_three, valid
-//out: sum_o 
-//
 localparam int NUM_UNITS = 10;
 
-// Shared signals
-logic [2:0] spk_data_in;
+logic [NUM_CH-1:0] spk_data_in;
 assign spk_data_in = spk_lin;
 
-logic [MEM_AW-1:0] rd_addr_w;
-assign rd_addr_w = (!reset || ptr_lin == LAST_WINDOW) ? '0 : MEM_AW'(ptr_lin + 1'b1);
+logic [POS_AW-1:0] rd_addr_w;
+assign rd_addr_w = idx_pool;
+logic rd_en_w;
+assign rd_en_w = (!reset) ? 1'b1 : valid_pool;
 
-// end of time step: the last window is in the lin register this cycle,
-// so one cycle later (ts_done) every accumulator holds the full sum
-logic lin_last;
-assign lin_last = valid_lin && (ptr_lin == LAST_WINDOW);
+// end of time step: the last pooled position is in the lin register this cycle;
+// the accumulators take two cycles (their pipeline), so two cycles later
+// (ts_done) every accumulator holds the full sum
+logic lin_last, lin_last_q;
+assign lin_last = valid_lin && (ptr_lin == POS_AW'(NPOS-1));
+logic first_lin_q;
 logic ts_done;
 logic first_ts; // the time step that just finished was step 1
 always_ff @(posedge clk) begin
 	if (!reset) begin
+		lin_last_q <= 0;
+		first_lin_q <= 0;
 		ts_done <= 0;
 		first_ts <= 0;
 	end
 	else begin
-		ts_done <= lin_last;
-		first_ts <= first_lin;
+		lin_last_q <= lin_last;
+		first_lin_q <= first_lin;
+		ts_done <= lin_last_q;
+		first_ts <= first_lin_q;
 	end
 end
 
-logic rd_en_w;
-assign rd_en_w = (!reset) ? 1'b1 : valid_lin;
-
 // Per-instance signals
-// one weight_mem word per window position: {channel 2, channel 1, channel 0} weights,
-// WWIDTH bits each, sign-extended to DWIDTH below
-logic [(3*WWIDTH)-1:0] rd_data_w [NUM_UNITS];
-logic [DWIDTH-1:0] weight_one [NUM_UNITS];
-logic [DWIDTH-1:0] weight_two [NUM_UNITS];
-logic [DWIDTH-1:0] weight_three [NUM_UNITS];
+// one weight_mem word per pooled position: {channel NUM_CH-1, ..., channel 0} weights,
+// WWIDTH bits each (sign-extended in the accumulator)
+logic [NUM_CH*WWIDTH-1:0] rd_data_w [NUM_UNITS];
 logic [DWIDTH-1:0] sum_o_lin [NUM_UNITS];
 logic [NUM_UNITS-1:0] spk_lky_f ; 
 logic [DWIDTH-1:0] volt_out_lky_f [NUM_UNITS] ;
@@ -346,9 +261,8 @@ end
 for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
 
     weight_mem #(
-        .BLOCK_SIZE(6),
-        .DWIDTH(3*WWIDTH),
-        .NEURON_COUNT(NUM_WINDOWS),
+        .DWIDTH(NUM_CH*WWIDTH),
+        .NEURON_COUNT(NPOS),
         .FILE_PATH({LIN_DIR, "lin_w", 8'(8'd48 + i), ".txt"})  // lin_w<i>.txt
     ) mem_weights (
         .rd_addr(rd_addr_w),
@@ -358,11 +272,11 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
     );
 
     accumulator #(
-        .DWIDTH(DWIDTH)
+        .DWIDTH(DWIDTH),
+        .WWIDTH(WWIDTH),
+        .NUM_IN(NUM_CH)
     ) accum1 (
-        .weight_one(weight_one[i]),
-        .weight_two(weight_two[i]),
-        .weight_three(weight_three[i]),
+        .weights(rd_data_w[i]),
         .valid(valid_lin),
         .clear(ts_done),
         .bias(lin_bias[i]),
@@ -381,21 +295,15 @@ for (genvar i = 0; i < NUM_UNITS; i++) begin : gen_accum
 		.*
 		); 
 
-    // Select the channel weights and sign-extend them to the datapath width
-    assign weight_one[i]   = DWIDTH'($signed(rd_data_w[i][WWIDTH-1:0]));           // channel 0
-    assign weight_two[i]   = DWIDTH'($signed(rd_data_w[i][2*WWIDTH-1:WWIDTH]));    // channel 1
-    assign weight_three[i] = DWIDTH'($signed(rd_data_w[i][3*WWIDTH-1:2*WWIDTH]));  // channel 2
-
 end
 
 
-// STAGE FOUR: LKY_F
+// STAGE FIVE: LKY_F
 //
 // Runs once per time step. In the ts_done cycle the accumulators hold the full
 // sum, so the final neurons see volt_lky_f_mem + sum. That new voltage is saved,
 // the spikes (or no spikes) are registered out with a one-cycle valid pulse, and
-// the accumulators clear at the same edge. The window pointers have already
-// wrapped back to 0 for the next time step.
+// the accumulators clear at the same edge.
 always_ff @(posedge clk) begin 
 	if (!reset) begin 
 		for (int i=0; i<NUM_UNITS; i++) begin 

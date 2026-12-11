@@ -1,14 +1,18 @@
 #!/usr/bin/env python
 """Link the snnTorch model to the RTL.
 
-Trains (or loads) the same network as spiking_net.py, then writes everything the
-RTL needs into rtl/utils/export/:
+Network ("c16-p", chosen with model/arch_sweep.py):
+    Conv2d(1, 16, 5) -> Leaky -> 2x2 max pool of the spikes -> Linear(16*12*12, 10) -> Leaky
+trained at 25 time steps, run in hardware for NUM_STEPS = 2.
+
+Trains (or loads) the network, then writes everything the RTL needs into
+rtl/utils/export/:
 
     image.txt            one MNIST test image, 784 pixels, row-major, 8-bit hex
-    conv_w0..2.txt       conv filter per channel: 25 weights (kh*5+kw) then the bias
-    lin_w0..9.txt        Linear weights per output neuron: 576 lines (one per conv
-                         output position p = row*24 + col), each line one 96-bit word
-                         {channel 2, channel 1, channel 0}
+    conv_w00..15.txt     conv filter per channel: 25 weights (kh*5+kw) then the bias
+    lin_w0..9.txt        Linear weights per output neuron: 144 lines (one per pooled
+                         position p = row*12 + col), each line one 16*WWIDTH-bit word
+                         {channel 15, ..., channel 1, channel 0}
     lin_b.txt            Linear bias per output neuron
     expected_spikes.txt  output spikes per time step from the bit-exact golden model
     expected_counts.txt  spike count per output neuron from the golden model
@@ -29,20 +33,20 @@ rounded), two's complement, threshold 1.0 = 2^FRAC.
           the output voltages from overflowing).
   WWIDTH  bits of each stored weight and bias, same FRAC. The hardware
           sign-extends them to WIDTH, so the arithmetic is unchanged; values that
-          don't fit are saturated at export (and counted). Default: the narrowest
-          width that holds every weight exactly (6 bits at FRAC 4). The format is also written to
-rtl/utils/export/fixed_point.svh, which snn_top includes, so the RTL always
-matches the exported files.
+          don't fit are saturated at export (and counted). Default 4.
+The format, the channel count and the number of time steps are also written to
+rtl/utils/export/fixed_point.svh, which the RTL includes, so it always matches
+the exported files.
 
 The golden model copies the hardware exactly: the same LFSR spike encoder, integer
-conv / Linear sums, and the leaky neuron with beta = 0.5 as an arithmetic shift,
+conv / Linear sums, the OR pooling, and the leaky neuron with beta = 0.5 as an arithmetic shift,
 threshold 2^FRAC and reset by subtraction. sys_top_tb compares the RTL against it
 spike for spike.
 
 Training uses rate-coded input spikes (spike = random < pixel), the same encoding
 the hardware's spike encoder uses, so the trained weights suit the hardware.
 
-    python model/export_rtl.py               # train once, then export test image 0
+    python model/export_rtl.py               # train once (4 epochs), then export test image 0
     python model/export_rtl.py --index 7     # export a different test image
     python model/export_rtl.py --retrain     # train again even if weights exist
     python model/export_rtl.py --batch 20    # UART batch: test images 0..19 (default 10)
@@ -72,17 +76,21 @@ DIM = 28                 # image size (snn_top DIMENSIONS)
 K = 5                    # conv kernel
 OUT = DIM - K + 1        # 24: conv output size
 NUM_WIN = OUT * OUT      # 576 windows per time step
-CH = 3                   # conv channels
+CH = 16                  # conv channels
+POOL = 2                 # 2x2 max pool of the conv spikes (OR)
+PO = OUT // POOL         # 12: pooled size
+NPOS = PO * PO           # 144 pooled positions = Linear layer addresses
 NOUT = 10                # output neurons
 # number format (set by --width / --frac through set_format)
 WIDTH = 12               # datapath bits: sums and voltages
 FRAC = 4                 # fractional bits: Q(WIDTH-FRAC).FRAC
-WWIDTH = 12              # stored weight / bias bits (same FRAC)
+WWIDTH = 4               # stored weight / bias bits (same FRAC)
 SCALE = 1 << FRAC        # 1.0
 THRESH = 1 << FRAC       # lky_neuron THRESH = 1.0
 BETA_SHIFT = 1           # beta = 0.5 (lky_neuron BETA_SHIFT)
 LFSR_SEED = 0xACE1       # spike_encoder seed
-NUM_STEPS = 50
+NUM_STEPS = 2            # time steps per image in hardware
+TRAIN_STEPS = 25         # time steps used for training (more steps train better)
 
 # ---- float model (same as spiking_net.py) -----------------------------------------
 BETA = 0.5
@@ -93,8 +101,9 @@ def build_net():
     return nn.Sequential(
         nn.Conv2d(1, CH, K),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True),
+        nn.MaxPool2d(POOL),
         nn.Flatten(),
-        nn.Linear(CH * OUT * OUT, NOUT),
+        nn.Linear(CH * PO * PO, NOUT),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True, output=True),
     )
 
@@ -124,23 +133,26 @@ def mnist(train):
 
 def train(epochs):
     device = get_device()
-    print(f"training on {device} for {epochs} epoch(s), {NUM_STEPS} time steps, rate-coded input")
+    print(f"training on {device} for {epochs} epoch(s), {TRAIN_STEPS} time steps, rate-coded input")
     train_loader = DataLoader(mnist(True), batch_size=128, shuffle=True, drop_last=True)
     test_loader = DataLoader(mnist(False), batch_size=128, shuffle=False)
 
     net = build_net().to(device)
-    optimizer = torch.optim.Adam(net.parameters(), lr=1e-2, betas=(0.9, 0.999))
+    torch.manual_seed(0)
+    optimizer = torch.optim.Adam(net.parameters(), lr=5e-3, betas=(0.9, 0.999))
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs * len(train_loader))
     loss_fn = SF.ce_rate_loss()
 
     for epoch in range(epochs):
         net.train()
         for it, (data, targets) in enumerate(train_loader):
             data, targets = data.to(device), targets.to(device)
-            spk_rec = forward_pass(net, spikegen.rate(data, num_steps=NUM_STEPS))
+            spk_rec = forward_pass(net, spikegen.rate(data, num_steps=TRAIN_STEPS))
             loss = loss_fn(spk_rec, targets)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            sched.step()
             if it % 50 == 0:
                 print(f"  epoch {epoch} iter {it:3d}  loss {loss.item():.3f}")
 
@@ -152,7 +164,7 @@ def train(epochs):
             spk_rec = forward_pass(net, spikegen.rate(data, num_steps=NUM_STEPS))
             correct += (spk_rec.sum(0).argmax(1) == targets).sum().item()
             total += targets.numel()
-    print(f"float model test accuracy: {100 * correct / total:.2f}%")
+    print(f"float model test accuracy at {NUM_STEPS} time steps: {100 * correct / total:.2f}%")
 
     net = net.cpu()
     torch.save(net.state_dict(), WEIGHTS_PT)
@@ -205,10 +217,10 @@ def quantize_net(net, stats=None, width=None):
     """All weights and biases, WWIDTH bits each (or width)."""
     sd = net.state_dict()
     return {
-        "conv_w": quantize(sd["0.weight"], stats, width)[:, 0],    # [3, 5, 5]
-        "conv_b": quantize(sd["0.bias"], stats, width),            # [3]
-        "lin_w": quantize(sd["3.weight"], stats, width),           # [10, 1728], index c*576 + p
-        "lin_b": quantize(sd["3.bias"], stats, width),             # [10]
+        "conv_w": quantize(sd["0.weight"], stats, width)[:, 0],    # [16, 5, 5]
+        "conv_b": quantize(sd["0.bias"], stats, width),            # [16]
+        "lin_w": quantize(sd["4.weight"], stats, width),           # [10, 2304], index c*144 + p
+        "lin_b": quantize(sd["4.bias"], stats, width),             # [10]
     }
 
 
@@ -272,7 +284,8 @@ def golden(spikes_in, q, stats=None):
                 cur1 += cw[:, kh, kw, None, None] * s[None, kh:kh + OUT, kw:kw + OUT]
         cur1 = checked_wrap(cur1, stats)
         v1, spk1 = lif(v1, cur1, stats)
-        cur2 = checked_wrap(lb + lw @ spk1.reshape(-1), stats)   # flatten order: channel, row, col
+        pooled = spk1.reshape(CH, PO, POOL, PO, POOL).max(axis=(2, 4))   # OR of each 2x2 block
+        cur2 = checked_wrap(lb + lw @ pooled.reshape(-1), stats)  # flatten order: channel, row, col
         v2, spk2 = lif(v2, cur2, stats)
         out[t] = spk2
     return out
@@ -297,9 +310,11 @@ def export(net, index, golden_eval, batch, batch_start):
     qstats = {}
     q = quantize_net(net, qstats)
     write("fixed_point.svh",
-          [f"number format written by model/export_rtl.py: {fmt_name()}",
-           "included by snn_top.sv; re-run the export to change it"],
-          [f"`define SNN_DWIDTH {WIDTH}", f"`define SNN_FRAC {FRAC}", f"`define SNN_WWIDTH {WWIDTH}"])
+          [f"number format, channels and time steps written by model/export_rtl.py: {fmt_name()}",
+           "included by snn_top, fpga_top and the testbenches; re-run the export to change it"],
+          ["`ifndef SNN_FIXED_POINT_SVH", "`define SNN_FIXED_POINT_SVH",
+           f"`define SNN_DWIDTH {WIDTH}", f"`define SNN_FRAC {FRAC}", f"`define SNN_WWIDTH {WWIDTH}",
+           f"`define SNN_CH {CH}", f"`define SNN_NUM_STEPS {NUM_STEPS}", "`endif"])
 
     test = mnist(False)
     image = test.data[index].numpy().astype(np.uint8)   # raw 0-255 pixels
@@ -308,18 +323,20 @@ def export(net, index, golden_eval, batch, batch_start):
     write("image.txt", [f"MNIST test image {index}, label {label}: {DIM}x{DIM} pixels, row-major, 0-255"],
           [f"{p:02x}" for p in image.reshape(-1)])
 
+    for old in EXPORT_DIR.glob("conv_w?.txt"):       # one-digit names from the 3-channel design
+        old.unlink()
     for c in range(CH):
         lines = [hexw(w) for w in q["conv_w"][c].reshape(-1)] + [hexw(q["conv_b"][c])]
-        write(f"conv_w{c}.txt",
+        write(f"conv_w{c:02d}.txt",
               [f"conv channel {c}: 25 weights (index kh*5+kw, top-left first), then bias at index 25",
                f"{fmt_name()} two's complement"], lines)
 
     for n in range(NOUT):
-        w = q["lin_w"][n].reshape(CH, NUM_WIN)          # [channel, position]
-        lines = [hexw([w[0, p], w[1, p], w[2, p]], 3) for p in range(NUM_WIN)]
+        w = q["lin_w"][n].reshape(CH, NPOS)             # [channel, pooled position]
+        lines = [hexw([w[c, p] for c in range(CH)], CH) for p in range(NPOS)]
         write(f"lin_w{n}.txt",
-              [f"Linear weights for output neuron {n}: line p = conv output position row*{OUT}+col",
-               f"each line {{channel 2, channel 1, channel 0}}, {WWIDTH} bits each, {fmt_name()}"], lines)
+              [f"Linear weights for output neuron {n}: line p = pooled position row*{PO}+col",
+               f"each line {{channel {CH - 1}, ..., channel 1, channel 0}}, {WWIDTH} bits each, {fmt_name()}"], lines)
 
     write("lin_b.txt", [f"Linear bias per output neuron, {fmt_name()} two's complement"],
           [hexw(b) for b in q["lin_b"]])
@@ -384,14 +401,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--index", type=int, default=0, help="MNIST test image to export (default 0)")
     ap.add_argument("--retrain", action="store_true", help="train even if saved weights exist")
-    ap.add_argument("--epochs", type=int, default=1)
+    ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--batch", type=int, default=10,
                     help="images in the UART test batch (default 10, 0 = skip)")
     ap.add_argument("--batch-start", type=int, default=0, help="first test image of the batch (default 0)")
     ap.add_argument("--width", type=int, default=12, help="datapath bits: sums and voltages (default 12)")
     ap.add_argument("--frac", type=int, default=4, help="fractional bits (default 4: Q8.4 at 12 bits)")
-    ap.add_argument("--wwidth", type=int, default=0,
-                    help="stored weight/bias bits (default 0 = narrowest width that holds every weight exactly)")
+    ap.add_argument("--wwidth", type=int, default=4,
+                    help="stored weight/bias bits (default 4; 0 = narrowest width that holds every weight exactly)")
     ap.add_argument("--golden-eval", type=int, default=100,
                     help="also score golden vs float on the first N test images (0 = skip)")
     args = ap.parse_args()

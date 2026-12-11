@@ -1,5 +1,4 @@
 module weight_mem #(
-	parameter int BLOCK_SIZE = 10, 
 	parameter int DWIDTH = 32, 
 	parameter int NEURON_COUNT = 100, 
 	parameter int AWIDTH = $clog2(NEURON_COUNT), 

@@ -1,0 +1,28 @@
+// conv channel 6: 25 weights (index kh*5+kw, top-left first), then bias at index 25
+// Q8.4 (12-bit datapath, 4-bit weights) two's complement
+8
+9
+d
+5
+2
+8
+8
+8
+8
+8
+e
+e
+9
+8
+8
+5
+3
+4
+e
+c
+7
+5
+7
+5
+0
+7

@@ -1,9 +1,8 @@
 module neuron_mem #(
-	parameter int BLOCK_SIZE = 10, 
 	parameter int DWIDTH = 32, 
 	parameter int NEURON_COUNT = 100, 
 	parameter int AWIDTH = $clog2(NEURON_COUNT), 
-	parameter FILE_PATH = "utils/weights_2.txt"
+	parameter FILE_PATH = ""        // optional initial contents ("" = none)
 	)(
 	input logic clk,  
 	input logic reset, 
@@ -19,7 +18,7 @@ module neuron_mem #(
 
 	logic [(DWIDTH)-1:0] neuron_volt_mem [0:NEURON_COUNT]; 
 	initial begin 
-		$readmemh(FILE_PATH, neuron_volt_mem); 
+		if (FILE_PATH != "") $readmemh(FILE_PATH, neuron_volt_mem); 
 	end
 
 	always_ff @(posedge clk) begin 

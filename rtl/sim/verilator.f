@@ -7,6 +7,7 @@ design/lky_neuron.sv
 design/neuron_mem.sv
 design/weight_mem.sv
 design/accumulator.sv
+design/spike_pool.sv
 design/snn_top.sv
 design/sys_top.sv
 design/uart_rx.sv
